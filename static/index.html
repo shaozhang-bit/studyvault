@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StudyVault – FastAPI + MCP demo</title>
+<style>
+  :root { --ink:#1d2433; --muted:#5b6475; --line:#d9dee7; --accent:#0f766e; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.5 system-ui, sans-serif; color: var(--ink); margin: 0; background: #f6f7f9; }
+  header { background: var(--ink); color: #fff; padding: 14px 24px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 2px 0 0; color: #c9d1de; font-size: 13px; }
+  main { max-width: 1000px; margin: 20px auto; padding: 0 16px; display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  input, textarea, select { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; font: inherit; margin-bottom: 8px; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 7px 12px; font: inherit; cursor: pointer; margin: 0 6px 6px 0; }
+  button.secondary { background: #e8ecf2; color: var(--ink); }
+  pre { background: #0f172a; color: #e2e8f0; padding: 10px; border-radius: 6px; font-size: 12.5px; overflow: auto; max-height: 260px; white-space: pre-wrap; }
+  .status { font-size: 13px; color: var(--muted); }
+  .wide { grid-column: 1 / -1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>StudyVault</h1>
+  <p>FastAPI sample application for TPL6213 · REST API docs at <a style="color:#9ee6dc" href="/docs">/docs</a> · MCP endpoint at /mcp</p>
+</header>
+<main>
+  <section>
+    <h2>1. Authentication</h2>
+    <input id="user" placeholder="username (letters, digits, _)" autocomplete="username">
+    <input id="pass" type="password" placeholder="password (8+ characters)" autocomplete="current-password">
+    <button onclick="register()">Register</button>
+    <button onclick="login()">Log in</button>
+    <button class="secondary" onclick="call('GET','/auth/me')">Who am I?</button>
+    <p class="status" id="authStatus">Not logged in.</p>
+  </section>
+  <section>
+    <h2>2. Notes (database)</h2>
+    <input id="title" placeholder="title">
+    <textarea id="body" rows="3" placeholder="body"></textarea>
+    <input id="tags" placeholder="tags, comma separated">
+    <button onclick="addNote()">Save note</button>
+    <select id="sort" style="width:auto"><option>newest</option><option>oldest</option><option>title</option></select>
+    <button class="secondary" onclick="call('GET','/notes?sort='+sort.value)">List</button>
+    <button class="secondary" onclick="call('GET','/notes/stats')">Stats</button>
+  </section>
+  <section>
+    <h2>3. Search</h2>
+    <input id="q" placeholder="keyword, e.g. recursion">
+    <button onclick="call('GET','/notes/search?q='+encodeURIComponent(q.value))">Search</button>
+  </section>
+  <section>
+    <h2>4. File uploading</h2>
+    <input id="file" type="file">
+    <button onclick="upload()">Upload</button>
+    <button class="secondary" onclick="call('GET','/files')">My files</button>
+  </section>
+  <section>
+    <h2>5. Asynchronous requests</h2>
+    <button onclick="call('GET','/async/demo?mode=concurrent')">3 jobs concurrently</button>
+    <button class="secondary" onclick="call('GET','/async/demo?mode=sequential')">3 jobs one by one</button>
+    <button class="secondary" onclick="call('GET','/async/project-stats')">Live GitHub/PyPI stats</button>
+  </section>
+  <section>
+    <h2>6. Error handling</h2>
+    <button class="secondary" onclick="call('DELETE','/notes/999999')">404 not found</button>
+    <button class="secondary" onclick="call('POST','/notes', {title:'', body:''})">Validation error</button>
+    <button class="secondary" onclick="call('GET','/boom')">Server error (1/0)</button>
+    <button class="secondary" onclick="call('GET','/auth/me', null, 'bad.token')">Bad token</button>
+  </section>
+  <section class="wide">
+    <h2>Response</h2>
+    <p class="status" id="meta">Press a button above.</p>
+    <pre id="out">{}</pre>
+  </section>
+</main>
+<script>
+  let token = null;
+  try { token = sessionStorage.getItem('sv_token'); } catch (e) {}
+  if (token) document.getElementById('authStatus').textContent = 'Token restored for this tab.';
+
+  async function call(method, path, json, overrideToken) {
+    const headers = {};
+    const t = overrideToken || token;
+    if (t) headers['Authorization'] = 'Bearer ' + t;
+    let body;
+    if (json) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(json); }
+    return send(method, path, headers, body);
+  }
+
+  async function send(method, path, headers, body) {
+    const start = performance.now();
+    try {
+      const res = await fetch(path, { method, headers, body });
+      const text = await res.text();
+      let shown = text;
+      try { shown = JSON.stringify(JSON.parse(text), null, 2); } catch (e) {}
+      document.getElementById('meta').textContent =
+        `${method} ${path} → HTTP ${res.status} in ${Math.round(performance.now() - start)} ms`;
+      document.getElementById('out').textContent = shown || '(empty body)';
+      return { res, text };
+    } catch (err) {
+      document.getElementById('meta').textContent = 'Network error: ' + err;
+    }
+  }
+
+  async function register() {
+    await call('POST', '/auth/register', { username: user.value, password: pass.value });
+  }
+
+  async function login() {
+    const form = new URLSearchParams({ username: user.value, password: pass.value });
+    const r = await send('POST', '/auth/token', { 'Content-Type': 'application/x-www-form-urlencoded' }, form);
+    if (r && r.res.ok) {
+      token = JSON.parse(r.text).access_token;
+      try { sessionStorage.setItem('sv_token', token); } catch (e) {}
+      document.getElementById('authStatus').textContent = 'Logged in as ' + user.value + '.';
+    }
+  }
+
+  async function addNote() {
+    const tagList = tags.value.split(',').map(s => s.trim()).filter(Boolean);
+    await call('POST', '/notes', { title: title.value, body: body.value, tags: tagList });
+  }
+
+  async function upload() {
+    const f = document.getElementById('file').files[0];
+    if (!f) { document.getElementById('meta').textContent = 'Choose a file first.'; return; }
+    const data = new FormData();
+    data.append('upload', f);
+    const headers = token ? { Authorization: 'Bearer ' + token } : {};
+    await send('POST', '/files', headers, data);
+  }
+</script>
+</body>
+</html>
